@@ -1,0 +1,68 @@
+---
+title: "NG-CDF Allocation Dashboard: Publication Methods Note"
+format:
+  html:
+    toc: true
+---
+
+# Scope
+
+This dashboard supports descriptive oversight of NG-CDF allocation patterns across counties, constituencies, and regions in Kenya.
+
+# Methods
+
+1. Data ingestion from the NG-CDF Excel workbook.
+2. Wide-to-long panel transformation across annual allocation columns.
+3. Geographic standardization and county-boundary join via normalized county keys.
+4. Indicator construction:
+   - Allocation
+   - Allocation per 1,000 voters
+   - Need-adjusted ratio (observed allocation / voter-share expected allocation)
+5. Visualization:
+   - Boundary choropleths
+   - Time trend plots with uncertainty ribbons
+   - Peer benchmark tables and charts
+
+# Indicator definitions and denominators
+
+Definitions and denominators are maintained in `data_dictionary.csv` and exposed in-app under **Data quality & methods**.
+
+# Data quality and geographic joins
+
+- Missing/non-positive voter values are retained and flagged.
+- Join audit for county-to-boundary and county-to-region mapping is provided in-app.
+- Regional mapping is a documented static lookup (`R/config.R`).
+
+# Uncertainty and interpretation constraints
+
+- Association statistics report confidence intervals.
+- Trend smoothing includes uncertainty ribbons.
+- Outputs are descriptive and should not be interpreted as causal evidence.
+
+# Limitations
+
+1. Need proxies based on voters may not capture full deprivation or service backlogs.
+2. Boundary metadata and county names can change over time and require controlled updates.
+3. Missing or delayed administrative updates can bias recent-year comparisons.
+
+# Data provenance
+
+- Allocation workbook: `NEW_NGCDF_DATA_28-JAN_2026.xlsx`
+- Boundary file: `data/kenya_counties.geojson`
+- Boundary source URL is documented in `R/config.R`.
+
+# Reproducibility
+
+- App and methods are reproducible from source with scripts:
+  - `scripts/refresh_data.R`
+  - `scripts/performance_check.R`
+  - `tests/testthat.R`
+
+# References
+
+1. National Government Constituencies Development Fund Board datasets.
+2. geoBoundaries administrative boundary repository (Kenya ADM1).
+
+# Implementation appendix
+
+Code implementation details are intentionally kept in the repository (`app.R`, `R/`, `tests/`, `scripts/`) rather than this narrative methods note.
