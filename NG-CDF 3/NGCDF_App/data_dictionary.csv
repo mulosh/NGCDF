@@ -1,0 +1,7 @@
+indicator,definition,denominator,unit,quality_note
+Allocation,Annual NG-CDF allocation value,None,Ksh,Direct from annual allocation columns.
+VOTERS,Registered voters for each constituency record,None,People,Missing values are preserved and flagged.
+Allocation_per_1000_Voters,Allocation divided by voters times 1000,Registered voters,Ksh per 1,000 voters,Undefined where voters are missing or non-positive.
+Need_Adjusted_Ratio,Observed allocation divided by voter-share expected allocation in peer-year context,Expected allocation by voter share,Ratio,Descriptive benchmark only and not a causal or normative fairness proof.
+Region,County-level region grouping used for national view,None,Label,Static mapping documented in R/config.R.
+County_norm,Normalized county join key for geographic joins,None,Text,Used to audit joins between data and county boundaries.

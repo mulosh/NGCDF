@@ -1,0 +1,2 @@
+test_date,participant_role,scenario,baseline_decision,updated_decision,evidence_used,confidence_before,confidence_after,oversight_followup
+YYYY-MM-DD,Policy Analyst,"Annual allocation review","No changes proposed","Investigate County X high need-adjusted ratio","Choropleth; Peer benchmark; Time trend",2,4,"Verify voter denominator and project backlog"

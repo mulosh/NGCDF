@@ -1,196 +1,281 @@
-library(shiny)
-library(tidyverse)
-library(readxl)
-library(scales)
-library(DT)
-library(shinythemes)
-library(leaflet)
-library(forecast)
-library(quarto)
-library(ggfortify)
+suppressPackageStartupMessages({
+  library(shiny)
+  library(shinythemes)
+  library(tidyverse)
+  library(readxl)
+  library(scales)
+  library(DT)
+  library(leaflet)
+  library(sf)
+  library(jsonlite)
+})
 
-# --- DATA PREPARATION ---
-# Ensure this file is in your working directory
-file_name <- "NEW_NGCDF_DATA_28-JAN_2026.xlsx"
+source("R/config.R")
+source("R/data_prep.R")
+source("R/mod_filters.R")
 
-# Initial load
-raw_data <- read_excel(file_name, sheet = "NEW_NGCDF_DATA_28-JAN_2026")
-names(raw_data) <- make.names(names(raw_data), unique = TRUE)
+data_bundle <- build_ngcdf_dataset(
+  file_name = "NEW_NGCDF_DATA_28-JAN_2026.xlsx",
+  sheet_name = "NEW_NGCDF_DATA_28-JAN_2026"
+)
+county_boundaries <- load_county_boundaries("data/kenya_counties.geojson")
 
-western_counties <- c("Kakamega", "Bungoma", "Busia", "Vihiga")
-
-cdf_clean <- raw_data %>%
-  filter(County %in% western_counties) %>%
-  pivot_longer(cols = starts_with("X20"), names_to = "Year", values_to = "Allocation") %>%
-  mutate(Year = as.numeric(gsub("[^0-9]", "", Year)),
-         Allocation = as.numeric(Allocation)) %>%
-  filter(!is.na(Allocation))
-
-# --- UI ---
 ui <- fluidPage(
   theme = shinytheme("flatly"),
-  titlePanel("Western Region NG-CDF Impact Dashboard"),
-  
+  titlePanel("Kenya NG-CDF Allocation Dashboard (Publication Build)"),
   sidebarLayout(
     sidebarPanel(
-      selectInput("county_select", "Select County:", choices = western_counties),
-      selectizeInput("const_search", "Search Constituency:", choices = NULL),
-      sliderInput("year_slider", "Select Year:", 
-                  min = min(cdf_clean$Year), max = max(cdf_clean$Year),
-                  value = max(cdf_clean$Year), step = 1),
+      mod_filters_ui("filters"),
       hr(),
-      downloadButton("downloadData", "Download CSV"),
-      downloadButton("downloadReport", "Download PDF Report")
+      downloadButton("downloadData", "Download filtered dataset"),
+      downloadButton("downloadMetadata", "Download metadata JSON"),
+      width = 3
     ),
     mainPanel(
       fluidRow(
-        column(4, wellPanel(h4("Total Budget (Year)"), h3(textOutput("total_budget")))),
-        column(4, wellPanel(h4("Avg. Per Constituency"), h3(textOutput("avg_alloc")))),
-        column(4, wellPanel(h4("Constituencies"), h3(textOutput("const_count"))))
+        column(4, wellPanel(h4("Total allocation"), h3(textOutput("total_budget")))),
+        column(4, wellPanel(h4("Median per constituency"), h3(textOutput("median_alloc")))),
+        column(4, wellPanel(h4("Records in view"), h3(textOutput("record_count"))))
       ),
       tabsetPanel(
-        tabPanel("Historical Trends", plotOutput("trendPlot")),
-        tabPanel("Regional Analysis", plotOutput("countyBarPlot"), plotOutput("shareDonut")),
-        tabPanel("Clustering", plotOutput("clusterPlot")),
-        tabPanel("Correlation", plotOutput("correlationPlot"), br(), strong(textOutput("correlationText"))),
-        tabPanel("Interactive Map", leafletOutput("map"), plotOutput("mapTrend")),
-        tabPanel("Forecasting", plotOutput("forecastPlot"), p(textOutput("forecastText"))),
-        tabPanel("Full Dataset", DTOutput("summaryTable"))
+        tabPanel(
+          "Time trends",
+          plotOutput("trendPlot", height = 430),
+          br(),
+          verbatimTextOutput("uncertaintyText")
+        ),
+        tabPanel(
+          "Boundary choropleth",
+          leafletOutput("choroplethMap", height = 550)
+        ),
+        tabPanel(
+          "Peer benchmarks",
+          plotOutput("peerPlot", height = 500),
+          DTOutput("peerTable")
+        ),
+        tabPanel(
+          "Data quality & methods",
+          h4("Indicator definitions"),
+          DTOutput("indicatorTable"),
+          h4("Data-quality diagnostics"),
+          DTOutput("qualityTable"),
+          h4("Geographic join diagnostics"),
+          DTOutput("joinAuditTable")
+        ),
+        tabPanel("Dataset view", DTOutput("summaryTable"))
       )
     )
   )
 )
 
-# --- SERVER ---
 server <- function(input, output, session) {
-  
-  # Update searchable constituency list based on county
-  observe({
-    consts <- cdf_clean %>% filter(County == input$county_select) %>% pull(Constituency) %>% unique()
-    updateSelectizeInput(session, 'const_search', choices = c("All" = "", consts), server = TRUE)
-  })
-  
-  # Reactive: Specific Year Data
+  filters <- mod_filters_server("filters", data_reactive = reactive(data_bundle$data))
+
   filtered_data <- reactive({
-    d <- cdf_clean %>% filter(County == input$county_select, Year == input$year_slider)
-    if (input$const_search != "") d <- d %>% filter(Constituency == input$const_search)
-    return(d)
+    apply_filters(data_bundle$data, filters())
   })
-  
-  # Reactive: Multi-Year Data for Trends
-  trend_data <- reactive({
-    d <- cdf_clean %>% filter(County == input$county_select)
-    if (input$const_search != "") d <- d %>% filter(Constituency == input$const_search)
-    return(d)
-  })
-  
-  # Summary Stats
+
   output$total_budget <- renderText({
-    val <- sum(filtered_data()$Allocation, na.rm=TRUE)
+    val <- sum(filtered_data()$Allocation, na.rm = TRUE)
     label_comma(prefix = "Ksh ")(val)
   })
-  
-  output$avg_alloc <- renderText({
-    val <- mean(filtered_data()$Allocation, na.rm=TRUE)
+
+  output$median_alloc <- renderText({
+    val <- median(filtered_data()$Allocation, na.rm = TRUE)
     label_comma(prefix = "Ksh ")(val)
   })
-  
-  output$const_count <- renderText({
-    n_distinct(filtered_data()$Constituency)
+
+  output$record_count <- renderText({
+    format(nrow(filtered_data()), big.mark = ",")
   })
-  
-  # Trend Plot
+
   output$trendPlot <- renderPlot({
-    req(nrow(trend_data()) > 0)
-    ggplot(trend_data(), aes(x = Year, y = Allocation, color = Constituency, group = Constituency)) +
-      geom_line(linewidth = 1.2) +
-      geom_point(size = 3) +
+    trend_df <- filtered_data() %>%
+      group_by(Year) %>%
+      summarise(Total_Allocation = sum(Allocation, na.rm = TRUE), .groups = "drop")
+
+    validate(need(nrow(trend_df) > 1, "Select a broader scope to display trends."))
+
+    ggplot(trend_df, aes(x = Year, y = Total_Allocation)) +
+      geom_line(linewidth = 1.1, color = "#1f78b4") +
+      geom_point(size = 2.3, color = "#0b3954") +
+      geom_smooth(method = "loess", se = TRUE, color = "#6a4c93", fill = "#d6c7ff", alpha = 0.35) +
       scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
-      theme_minimal() +
-      labs(title = "Funding Trajectory", subtitle = "Historical allocation trends")
+      scale_x_continuous(breaks = pretty(trend_df$Year, n = 7)) +
+      labs(
+        title = "Allocation trends over time",
+        subtitle = "Ribbon shows model-based uncertainty band around smoothed trend (descriptive, not causal).",
+        x = "Financial year",
+        y = "Total allocation"
+      ) +
+      theme_minimal(base_size = 13)
   })
-  
-  # County Bar Plot
-  output$countyBarPlot <- renderPlot({
-    plot_data <- cdf_clean %>% filter(Year == input$year_slider) %>% 
-      group_by(County) %>% summarise(Total = sum(Allocation, na.rm=TRUE))
-    ggplot(plot_data, aes(x = reorder(County, -Total), y = Total, fill = County)) +
-      geom_col(show.legend = FALSE) + 
-      scale_y_continuous(labels = label_comma(prefix = "Ksh ")) + 
-      theme_minimal() + labs(x="County", y="Total Allocation")
+
+  output$uncertaintyText <- renderText({
+    corr_df <- filtered_data() %>% filter(!is.na(VOTERS), VOTERS > 0, !is.na(Allocation))
+    if (nrow(corr_df) < 4) {
+      return("Insufficient records for uncertainty quantification in allocation-voter association.")
+    }
+    test <- cor.test(corr_df$VOTERS, corr_df$Allocation)
+    sprintf(
+      paste(
+        "Association only (no causal inference): Pearson r = %.3f, 95%% CI [%.3f, %.3f], p-value = %.4f.",
+        "Observed relationships can reflect policy rules, reporting artifacts, and omitted factors."
+      ),
+      unname(test$estimate),
+      test$conf.int[1],
+      test$conf.int[2],
+      test$p.value
+    )
   })
-  
-  # Donut Chart
-  output$shareDonut <- renderPlot({
-    dat <- cdf_clean %>% filter(Year == input$year_slider) %>% 
-      group_by(County) %>% summarise(Total = sum(Allocation, na.rm=TRUE)) %>%
-      mutate(fraction = Total/sum(Total), ymax = cumsum(fraction), ymin = c(0, head(ymax, -1)))
-    ggplot(dat, aes(ymax=ymax, ymin=ymin, xmax=4, xmin=3, fill=County)) + 
-      geom_rect() + coord_polar(theta="y") + xlim(c(2,4)) + theme_void() + labs(title="Regional Budget Share")
+
+  output$choroplethMap <- renderLeaflet({
+    yearly <- filtered_data() %>%
+      filter(Year == filters()$year) %>%
+      group_by(County_norm) %>%
+      summarise(
+        Allocation = sum(Allocation, na.rm = TRUE),
+        VOTERS = sum(VOTERS, na.rm = TRUE),
+        .groups = "drop"
+      ) %>%
+      mutate(
+        Allocation_per_1000_Voters = if_else(VOTERS > 0, (Allocation / VOTERS) * 1000, NA_real_)
+      )
+
+    map_df <- county_boundaries %>%
+      left_join(yearly, by = "County_norm")
+
+    metric <- filters()$map_metric
+    values <- map_df[[metric]]
+    validate(need(any(!is.na(values)), "No county values available for the selected map metric and filters."))
+    pal <- colorBin("YlOrRd", domain = values, bins = 6, na.color = "#f0f0f0")
+
+    label_fmt <- function(x) {
+      ifelse(is.na(x), "N/A", label_comma(prefix = "Ksh ")(x))
+    }
+
+    leaflet(map_df) %>%
+      addProviderTiles("CartoDB.Positron") %>%
+      addPolygons(
+        fillColor = ~pal(.data[[metric]]),
+        fillOpacity = 0.85,
+        color = "#4d4d4d",
+        weight = 0.7,
+        smoothFactor = 0.5,
+        label = ~sprintf(
+          "%s<br/>Allocation: %s<br/>Per 1,000 voters: %s",
+          County,
+          label_fmt(Allocation),
+          label_fmt(Allocation_per_1000_Voters)
+        ) %>% lapply(htmltools::HTML),
+        highlightOptions = highlightOptions(weight = 2, color = "#111", bringToFront = TRUE)
+      ) %>%
+      addLegend(
+        "bottomright",
+        pal = pal,
+        values = values,
+        title = gsub("_", " ", metric),
+        opacity = 0.9
+      )
   })
-  
-  # Clustering Plot
-  output$clusterPlot <- renderPlot({
-    c_data <- cdf_clean %>% filter(County == input$county_select) %>% 
-      group_by(Constituency) %>% summarise(Mean_Alloc = mean(Allocation, na.rm=TRUE), .groups="drop")
-    set.seed(123)
-    c_data$Cluster <- as.factor(kmeans(scale(c_data$Mean_Alloc), centers=3)$cluster)
-    ggplot(c_data, aes(x=reorder(Constituency, Mean_Alloc), y=Mean_Alloc, color=Cluster)) + 
-      geom_point(size=4) + coord_flip() + theme_minimal() + labs(title="Funding Profile Clusters", x="Constituency")
+
+  output$peerPlot <- renderPlot({
+    benchmark <- compute_peer_benchmark(data_bundle$data, filters())
+    validate(need(nrow(benchmark) > 0, "No benchmarkable peers for this filter set."))
+
+    top10 <- benchmark %>%
+      arrange(desc(Need_Adjusted_Ratio)) %>%
+      slice_head(n = 10)
+
+    ggplot(top10, aes(x = reorder(peer_name, Need_Adjusted_Ratio), y = Need_Adjusted_Ratio)) +
+      geom_col(fill = "#2a9d8f", alpha = 0.9) +
+      geom_hline(yintercept = 1, linetype = "dashed", color = "#b22222") +
+      coord_flip() +
+      labs(
+        title = "Peer benchmark (top 10 by need-adjusted ratio)",
+        subtitle = "Ratio > 1 means allocation is above voter-share expected baseline for selected year.",
+        x = NULL,
+        y = "Need-adjusted ratio"
+      ) +
+      theme_minimal(base_size = 12)
   })
-  
-  # Correlation Analysis
-  output$correlationPlot <- renderPlot({
-    corr_df <- raw_data %>% filter(County == input$county_select) %>%
-      select(Constituency, VOTERS, X2026.0) %>%
-      rename(Voters_Count=VOTERS, Alloc_2026=X2026.0) %>%
-      mutate(across(c(Voters_Count, Alloc_2026), as.numeric)) %>%
-      filter(!is.na(Voters_Count), !is.na(Alloc_2026))
-    
-    validate(need(nrow(corr_df) > 2, "Insufficient data for correlation"))
-    
-    test <- cor.test(corr_df$Voters_Count, corr_df$Alloc_2026)
-    
-    ggplot(corr_df, aes(x=Voters_Count, y=Alloc_2026)) + 
-      geom_point(color="steelblue", size=3) + 
-      geom_smooth(method="lm", color="black", linetype="dashed") + 
-      theme_minimal() +
-      labs(title="Voters vs 2026 Allocation", 
-           subtitle=paste("Pearson r:", round(test$estimate, 2), "| P-value:", round(test$p.value, 4)))
+
+  output$peerTable <- renderDT({
+    benchmark <- compute_peer_benchmark(data_bundle$data, filters()) %>%
+      mutate(
+        Allocation = label_comma(prefix = "Ksh ")(Allocation),
+        Allocation_per_1000_Voters = round(Allocation_per_1000_Voters, 2),
+        Need_Adjusted_Ratio = round(Need_Adjusted_Ratio, 3),
+        Percentile = round(Percentile, 1)
+      )
+    datatable(benchmark, options = list(pageLength = 12, scrollX = TRUE), rownames = FALSE)
   })
-  
-  output$correlationText <- renderText({
-    "Interpretation: A p-value < 0.05 indicates a statistically significant relationship between voter count and funding."
+
+  output$indicatorTable <- renderDT({
+    datatable(
+      data_bundle$indicator_dictionary,
+      options = list(pageLength = 10, scrollX = TRUE),
+      rownames = FALSE
+    )
   })
-  
-  # Table
-  output$summaryTable <- renderDT({ 
-    datatable(filtered_data(), options = list(pageLength = 10)) %>% formatCurrency('Allocation', "Ksh ") 
+
+  output$qualityTable <- renderDT({
+    datatable(data_bundle$quality_summary, options = list(dom = "t"), rownames = FALSE)
   })
-  
-  # CSV Download
+
+  output$joinAuditTable <- renderDT({
+    boundary_keys <- county_boundaries %>%
+      sf::st_drop_geometry() %>%
+      dplyr::distinct(County_norm)
+
+    join_audit <- data_bundle$data %>%
+      dplyr::distinct(County, County_norm, Region) %>%
+      dplyr::left_join(boundary_keys, by = "County_norm", suffix = c("", "_boundary")) %>%
+      dplyr::mutate(
+        region_join_status = dplyr::if_else(Region == "Unmapped", "Unmapped region", "Joined"),
+        boundary_join_status = dplyr::if_else(!is.na(County_norm_boundary), "Joined", "Boundary missing")
+      ) %>%
+      dplyr::select(County, Region, region_join_status, boundary_join_status) %>%
+      dplyr::arrange(boundary_join_status, region_join_status, County)
+
+    datatable(join_audit, options = list(dom = "t"), rownames = FALSE)
+  })
+
+  output$summaryTable <- renderDT({
+    datatable(
+      filtered_data() %>%
+        mutate(
+          Allocation = round(Allocation, 2),
+          Allocation_per_1000_Voters = round(Allocation_per_1000_Voters, 2),
+          Need_Adjusted_Ratio = round(Need_Adjusted_Ratio, 3)
+        ),
+      options = list(pageLength = 15, scrollX = TRUE),
+      rownames = FALSE
+    )
+  })
+
   output$downloadData <- downloadHandler(
-    filename = function() { paste0("NGCDF_Data_", input$county_select, "_", Sys.Date(), ".csv") },
-    content = function(file) { write.csv(filtered_data(), file, row.names=FALSE) }
+    filename = function() {
+      paste0("ngcdf_filtered_extract_", Sys.Date(), ".csv")
+    },
+    content = function(file) {
+      write.csv(filtered_data(), file, row.names = FALSE)
+    }
   )
-  
-  # Static Map (Centered on Western)
-  output$map <- renderLeaflet({
-    leaflet() %>% addTiles() %>% setView(lng = 34.7675, lat = 0.4907, zoom = 8)
-  })
-  
-  # Forecasting
-  output$forecastPlot <- renderPlot({
-    dat <- trend_data() %>% group_by(Year) %>% summarise(Total = sum(Allocation))
-    req(nrow(dat) > 3)
-    ts_data <- ts(dat$Total, start=min(dat$Year), frequency=1)
-    autoplot(forecast(auto.arima(ts_data), h=2)) + theme_minimal() + labs(title="2-Year Funding Forecast")
-  })
-  
-  output$forecastText <- renderText({
-    "ARIMA models project future funding based on historical trends. Note: Projections are estimates."
-  })
+
+  output$downloadMetadata <- downloadHandler(
+    filename = function() {
+      paste0("ngcdf_extract_metadata_", Sys.Date(), ".json")
+    },
+    content = function(file) {
+      payload <- list(
+        generated_at = as.character(Sys.time()),
+        filters = filters(),
+        indicators = data_bundle$indicator_dictionary
+      )
+      write_json(payload, file, pretty = TRUE, auto_unbox = TRUE, na = "null")
+    }
+  )
 }
 
-# --- RUN APP ---
 shinyApp(ui = ui, server = server)
