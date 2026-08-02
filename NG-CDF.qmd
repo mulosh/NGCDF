@@ -66,6 +66,9 @@ NG-CDF expenditure dataset (2014–2026).
 
 ```{r}
 #| label: setup
+#| message: false
+#| warning: false
+
 library(here)
 library(tidyverse)
 library(readxl)
