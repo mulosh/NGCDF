@@ -1,0 +1,35 @@
+```{r}
+#| label: setup
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(readxl)
+library(scales)
+library(knitr)
+
+# 1. Use the correct file name
+file_name <- "~/downloads/NEW_NGCDF_DATA_28-JAN_2026.xlsx"
+
+# 2. Read the sheet
+# We use sheet = 3 or the specific name to ensure we aren't on the 'Disbursements' sheet
+raw_data <- read_excel(file_name, sheet = "NEW_NGCDF_DATA_28-JAN_2026")
+
+# 3. Clean and Pivot
+western_counties <- c("Kakamega", "Bungoma", "Busia", "Vihiga")
+
+cdf_clean <- raw_data %>%
+  filter(County %in% western_counties) %>%
+  # This matches columns that ARE years or START with X and then a year
+  pivot_longer(
+    cols = matches("^(X)?20(1[4-9]|2[0-6])$"), 
+    names_to = "Year", 
+    values_to = "Allocation"
+  ) %>%
+  mutate(
+    # Clean the Year column in case it has an 'X'
+    Year = as.numeric(gsub("X", "", Year)),
+    Allocation = as.numeric(Allocation)
+  ) %>%
+  filter(!is.na(Allocation))
+```

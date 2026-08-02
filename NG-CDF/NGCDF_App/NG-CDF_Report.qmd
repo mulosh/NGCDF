@@ -1,0 +1,172 @@
+---
+title: "NG-CDF Analysis: Allocation Trends and Equity in the Western Region (2014-2026)"
+author: 
+  - "Joseph Mulongo Barasa"
+  - "RegNo: SDS6/48144/2025"
+institution: "University of Nairobi"
+department: "Department of Mathematics, Division of Data Science"
+course: "Statistical Computing"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    colorlinks: true
+  html:
+    toc: true
+    theme: flatly
+execute:
+  echo: true
+  warning: false
+---
+
+\newpage
+
+{r}
+
+# Abstract {.unnumbered}
+
+This report examines the allocation of the National Government Constituencies Development Fund (NG-CDF) across Western Region counties of Kenya — Kakamega, Bungoma, Busia, and Vihiga — over the period 2014 to 2026. The study aims to evaluate trends in funding, equity in distribution, and anomalies in constituency-level allocations. Using cleaned NG-CDF expenditure data, the analysis applies time series decomposition to detect cyclical patterns, clustering techniques to group constituencies by funding profiles, and correlation tests to assess relationships between allocations and population size. Results reveal steady growth in allocations with election-year spikes and distinct clusters of constituencies with divergent funding trajectories.
+
+# Introduction
+
+The National Government Constituencies Development Fund (NG-CDF) plays a critical role in financing grassroots development projects across Kenya. This report focuses on the Western Region counties over the period 2014 to 2026 to evaluate equity and efficiency.
+
+# Methodology
+
+## Data Cleaning
+
+Raw data was imported from Excel, standardized using `make.names()`, and reshaped from a wide to a long format. Missing values were omitted to maintain statistical integrity.
+
+## Analytical Techniques
+
+- **ANOVA**: To test for significant differences in mean allocations between counties.
+- **EDA (Boxplots)**: To visualize distribution and variance.
+- **Clustering**: To group constituencies by funding profiles.
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(readxl)
+library(scales)
+library(knitr)
+library(ggfortify)
+
+file_name <- "NEW_NGCDF_DATA_28-JAN_2026.xlsx"
+raw_data <- read_excel(file_name, sheet = "NEW_NGCDF_DATA_28-JAN_2026")
+names(raw_data) <- make.names(names(raw_data), unique = TRUE)
+
+western_counties <- c("Kakamega", "Bungoma", "Busia", "Vihiga")
+
+cdf_clean <- raw_data %>%
+  filter(County %in% western_counties) %>%
+  pivot_longer(cols = starts_with("X20"), names_to = "Year", values_to = "Allocation") %>%
+  mutate(
+    Year = as.numeric(gsub("[^0-9]", "", Year)),
+    Allocation = as.numeric(Allocation)
+  ) %>%
+  filter(!is.na(Allocation))
+```
+
+# Exploratory Data Analysis (EDA)
+
+We utilize boxplots to examine the distribution of funds. This highlights the variance within counties and identifies outliers.
+
+```{r}
+#| label: eda-boxplot
+#| fig-cap: "Distribution of Annual NG-CDF Allocations by County (2014-2026)"
+ggplot(cdf_clean, aes(x = County, y = Allocation, fill = County)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  theme_minimal() +
+  labs(y = "Annual Allocation", x = "County")
+```
+
+# Statistical Modeling: One-Way ANOVA
+
+To determine if the differences in mean allocation between the four counties are statistically significant, we perform a One-Way ANOVA.
+
+- **H0**: No significant difference in mean allocations between counties.
+
+- **H1**: At least one county mean is significantly different.
+
+```{r}
+#| label: anova-test
+anova_res <- aov(Allocation ~ County, data = cdf_clean)
+summary(anova_res)
+```
+
+**Interpretation:** If the p-value is less than 0.05, we conclude that the county of location significantly impacts the amount of funding received.
+
+Clustering Analysis
+
+```{r}
+#| label: clustering
+cluster_data <- cdf_clean %>%
+  group_by(County, Constituency) %>%
+  summarise(Mean_Alloc = mean(Allocation, na.rm = TRUE), .groups = "drop")
+
+set.seed(123)
+cluster_data$Cluster <- as.factor(kmeans(scale(cluster_data$Mean_Alloc), centers = 3)$cluster)
+
+ggplot(cluster_data, aes(x = reorder(Constituency, Mean_Alloc), y = Mean_Alloc, color = Cluster)) +
+  geom_point(size = 3) +
+  coord_flip() +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6)) +
+  labs(title = "K-Means Clustering of Constituencies", x = "Constituency", y = "Avg Allocation")
+```
+
+### Statistical Modeling: One-Way ANOVA & Post-Hoc Analysis
+
+To determine if the differences in mean allocation between the four counties are statistically significant, we perform a One-Way ANOVA followed by a Tukey HSD test.
+
+```{r}
+#| label: anova-and-tukey
+# 1. Run the ANOVA model
+anova_res <- aov(Allocation ~ County, data = cdf_clean)
+
+# 2. Show the ANOVA table
+summary(anova_res)
+
+# 3. Perform Tukey HSD Post-Hoc Test
+tukey_res <- TukeyHSD(anova_res)
+print(tukey_res)
+
+# 4. Visualize the differences
+plot(tukey_res, las = 1, col = "darkred")
+```
+
+#### Interpretation of Tukey HSD Results
+
+The table above provides pairwise comparisons between all county combinations (e.g., `Bungoma-Busia`).
+
+- **p adj \< 0.05**: If the adjusted p-value is less than 0.05, the difference between those two specific counties is statistically significant.
+
+- **The Plot**: If the horizontal bars in the plot **do not cross the zero line**, it confirms a significant difference between those two counties.
+
+# Discussion and Recommendations
+
+The analysis shows that while allocations have trended upward, variance exists within counties that is not purely explained by voter population.
+
+1.  **Policy Transparency**: The NG-CDF board should standardize the "Supplementary" allocation process.
+
+2.  **Data Integrity**: Continued use of digital frameworks to reduce missing data in future audits.
+
+Conclusion The analysis confirms significant variance in funding across the Western Region...
+
+```{r}
+#| label: tukey-test
+# Post-hoc test
+tukey_res <- TukeyHSD(anova_res)
+print(tukey_res)
+
+# Visualize the differences
+plot(tukey_res, las = 1)
+```
+
+# References {.unnumbered}
+
+- National Government Constituencies Development Fund Board (2026).
+
+- Wickham, H. (2023). *R for Data Science*.

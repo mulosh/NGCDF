@@ -1,0 +1,133 @@
+---
+title: "NG-CDF Decision Support Report (Western Region)" 
+format: pdf 
+params: 
+data: NULL
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(readxl)
+library(scales)
+library(forecast)
+
+# Load dataset
+raw_data <- read_excel("NEW_NGCDF_DATA_28-JAN_2026.xlsx")
+
+# Restrict to Western Kenya counties
+western_counties <- c("Bungoma", "Kakamega", "Vihiga", "Busia", "Trans Nzoia")
+
+raw_data <- raw_data %>% filter(County %in% western_counties)
+
+# Pivot year columns into tidy format
+cdf_clean <- raw_data %>%
+  pivot_longer(
+    cols = matches("^[0-9]{4}\\.0$"),
+    names_to = "Year",
+    values_to = "Allocation"
+  ) %>%
+  mutate(
+    Year = as.numeric(gsub("\\.0$", "", Year)),
+    Allocation = as.numeric(Allocation)
+  ) %>%
+  filter(!is.na(Allocation))
+
+```
+
+```{r}
+#| label: summary-stats
+total <- sum(cdf_clean$Allocation, na.rm = TRUE)
+avg <- mean(cdf_clean$Allocation, na.rm = TRUE)
+constituencies <- n_distinct(cdf_clean$Constituency)
+
+cat("**Total Budget (Western Region):**", label_comma(prefix = "Ksh ")(total), "\n\n")
+cat("**Average Allocation:**", label_comma(prefix = "Ksh ")(avg), "\n\n")
+cat("**Constituencies:**", constituencies, "\n\n")
+
+
+```
+
+```{r}
+#| label: trend-plot
+ggplot(cdf_clean, aes(x = Year, y = Allocation, color = Constituency, group = Constituency)) +
+  geom_line() + geom_point() +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  theme_minimal() +
+  labs(title = "Funding Trend (Western Region)", subtitle = "Historical allocations")
+
+```
+
+```{r}
+#| label: regional-bar
+cdf_clean %>%
+  group_by(County, Year) %>%
+  summarise(Total = sum(Allocation, na.rm = TRUE), .groups = "drop") %>%
+  ggplot(aes(x = reorder(County, -Total), y = Total, fill = County)) +
+  geom_col(show.legend = FALSE) +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  theme_minimal() +
+  labs(title = "Regional Budget Distribution (Western Region)")
+
+```
+
+```{r}
+#| label: clustering
+cluster_data <- cdf_clean %>%
+  group_by(Constituency) %>%
+  summarise(Mean_Alloc = mean(Allocation, na.rm = TRUE), .groups = "drop")
+
+scaled <- scale(cluster_data$Mean_Alloc)
+set.seed(123)
+kmeans_result <- kmeans(scaled, centers = 3)
+cluster_data$Cluster <- kmeans_result$cluster
+
+ggplot(cluster_data, aes(x = Constituency, y = Mean_Alloc, color = factor(Cluster))) +
+  geom_point(size = 3) +
+  coord_flip() +
+  labs(title = "Clustering of Constituencies (Western Region)",
+       x = "Constituency", y = "Average Allocation", color = "Cluster") +
+  theme_minimal(base_size = 13)
+
+```
+
+```{r}
+#| label: correlation
+correlation_data <- raw_data %>%
+  select(County, Constituency, VOTERS, `2026.0`) %>%
+  rename(Voters = VOTERS, Alloc_2026 = `2026.0`) %>%
+  mutate(Voters = as.numeric(Voters), Alloc_2026 = as.numeric(Alloc_2026)) %>%
+  filter(!is.na(Voters), !is.na(Alloc_2026))
+
+if (nrow(correlation_data) > 1) {
+  r_value <- cor(correlation_data$Voters, correlation_data$Alloc_2026, use = "complete.obs")
+} else {
+  r_value <- NA
+}
+
+ggplot(correlation_data, aes(x = Voters, y = Alloc_2026)) +
+  geom_point(aes(color = Constituency), size = 3) +
+  geom_smooth(method = "lm", color = "darkred", se = TRUE) +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  scale_x_continuous(labels = label_comma()) +
+  theme_minimal() +
+  labs(title = "Correlation: Voter Population vs 2026 Allocation (Western Region)",
+       subtitle = ifelse(!is.na(r_value),
+                         paste("Pearson r =", round(r_value, 3)),
+                         "Not enough data to compute correlation"),
+       x = "Registered Voters", y = "2026 NG-CDF Allocation")
+
+```
+
+```{r}
+#| label: forecasting
+dat <- cdf_clean %>% group_by(Year) %>% summarise(Total = sum(Allocation, na.rm = TRUE))
+ts_data <- ts(dat$Total, start = min(dat$Year), frequency = 1)
+fit <- auto.arima(ts_data)
+fcast <- forecast(fit, h = 2)
+
+autoplot(fcast) +
+  labs(title = "Forecast: Next 2 Years Allocation (Western Region)")
+
+```

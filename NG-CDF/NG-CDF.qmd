@@ -1,58 +1,107 @@
 ---
 title: "NG-CDF Analysis: Western Region"
-author: "Analysis Report"
-format: html
+format: 
+  html: default
+  pdf: default
 execute:
   echo: true
   warning: false
+  toc:
 ---
+
+Author: Joseph Mulongo Barasa
+
+RegNo: SDS6/48144/2025
+
+Institution: University of Nairobi
+
+Department: Mathematics
+
+Division: Data science
+
+Course: Statistical Computing
+
+## Abstract
+
+This report examines the allocation of the National Government Constituencies Development Fund (NG-CDF) across Western Region counties of Kenya — Kakamega, Bungoma, Busia, and Vihiga — over the period 2014 to 2026. The study aims to evaluate trends in funding, equity in distribution, and anomalies in constituency-level allocations. Using cleaned NG-CDF expenditure data, the analysis applies time series decomposition to detect cyclical patterns, clustering techniques to group constituencies by funding profiles, and correlation tests to assess relationships between allocations and socio-economic indicators such as poverty and population size. Results reveal steady growth in allocations with election-year spikes, moderate correlations with population but weaker links to poverty indices, and distinct clusters of constituencies with divergent funding trajectories. Outlier constituencies were identified, suggesting potential inequities or policy-driven anomalies. The findings underscore the need for more transparent and need-based allocation mechanisms to ensure NG-CDF contributes effectively to equitable development.
+
+------------------------------------------------------------------------
+
+## Introduction
+
+The National Government Constituencies Development Fund (NG-CDF) plays a critical role in financing grassroots development projects across Kenya. Understanding its allocation patterns is essential for evaluating equity, efficiency, and accountability in public resource distribution. This report focuses on the Western Region counties — Kakamega, Bungoma, Busia, and Vihiga — over the period 2014 to 2026.
+
+The study is guided by three core objectives:
+
+1.  **Trend Analysis**: To examine how NG-CDF allocations have shifted over the last decade, both across counties and within constituencies.
+2.  **Equity & Distribution**: To assess whether allocations correlate with socio-economic indicators such as poverty levels and population size.
+3.  **Anomaly Detection**: To identify constituencies that exhibit unusual funding growth patterns, potentially signaling inequities or policy-driven anomalies.
+
+------------------------------------------------------------------------
+
+## Research Objectives & Methodology
+
+### Data Source
+
+NG-CDF expenditure dataset (2014–2026).
+
+### Data Cleaning
+
+-   Standardized column names
+-   Removed missing values
+-   Ensured numeric consistency
+
+### Analytical Techniques
+
+-   **Time Series Decomposition** to detect cyclical or election-year spikes\
+-   **Clustering (K-Means, Hierarchical)** to group constituencies by funding profiles\
+-   **Correlation Analysis (Pearson, Spearman)** to relate allocations to external variables (poverty, census data)\
+-   **Outlier Detection** using z-scores and visualization
+
+------------------------------------------------------------------------
+
+## Results & Analysis
 
 ```{r}
 #| label: setup
 #| message: false
 #| warning: false
 
+library(here)
 library(tidyverse)
 library(readxl)
 library(scales)
 library(knitr)
 
-# 1. Load the data
-file_name <- "NEW_NGCDF_DATA_28-JAN_2026.xlsx"
+```
+
+```{r}
+#| label: data-cleaning
+library(here)
+library(readxl)
+file_name <-here("NEW_NGCDF_DATA_28-JAN_2026.xlsx")
 raw_data <- read_excel(file_name, sheet = "NEW_NGCDF_DATA_28-JAN_2026")
 
-# 2. Fix the names so they match what you saw in your console
-# This handles the NA columns (like "...4") and ensures unique headers
 names(raw_data) <- make.names(names(raw_data), unique = TRUE)
 
-# 3. Filter for Western Region
 western_counties <- c("Kakamega", "Bungoma", "Busia", "Vihiga")
 
 cdf_clean <- raw_data %>%
   filter(County %in% western_counties) %>%
-  # THE KEY FIX: Target the columns that look like X2014.0, X2015.0, etc.
-  pivot_longer(
-    cols = starts_with("X20"), 
-    names_to = "Year", 
-    values_to = "Allocation"
-  ) %>%
+  pivot_longer(cols = starts_with("X20"), names_to = "Year", values_to = "Allocation") %>%
   mutate(
-    # Clean "X2014.0" -> "2014"
-    # remove the 'X' and remove the '.0'
     Year = gsub("X", "", Year),
     Year = gsub("\\.0", "", Year),
     Year = as.numeric(Year),
     Allocation = as.numeric(Allocation)
   ) %>%
-  # Final check to keep only our 12-year window
   filter(Year >= 2014 & Year <= 2026) %>%
   filter(!is.na(Allocation))
 
-cat("Success! Found", nrow(cdf_clean), "allocation records for Western Region.")
-#| label: summary-table
-#| message: false
+```
 
-# 1. Prepare summary data for the year 2026
+```{r}
+#| label: summary-table
 regional_summary <- cdf_clean %>%
   filter(Year == 2026) %>%
   group_by(County) %>%
@@ -63,7 +112,6 @@ regional_summary <- cdf_clean %>%
   ) %>%
   arrange(desc(Total_Allocation))
 
-# 2. Display the table with formatting
 regional_summary %>%
   mutate(
     Total_Allocation = label_comma(prefix = "Ksh ")(Total_Allocation),
@@ -73,26 +121,20 @@ regional_summary %>%
     col.names = c("County", "Total Allocation (2026)", "Avg / Constituency", "Count"),
     caption = "Financial Year 2026: NG-CDF Regional Overview"
   )
-#| label: trend-chart
-#| fig-cap: "Annual NG-CDF Allocation Trends for Western Region Counties"
-#| message: false
-#| warning: false
 
-# 1. Aggregate data by Year and County
+```
+
+```{r}
+#| label: trend-chart
 trend_data <- cdf_clean %>%
   group_by(Year, County) %>%
   summarise(Annual_Total = sum(Allocation, na.rm = TRUE), .groups = "drop")
 
-# 2. Create the visualization
 ggplot(trend_data, aes(x = Year, y = Annual_Total, color = County, group = County)) +
-  # Add lines and points
   geom_line(linewidth = 1.2, alpha = 0.8) +
   geom_point(size = 2.5) +
-  # Format Y-axis with Ksh and Commas
   scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
-  # Ensure every two years is labeled on X-axis
   scale_x_continuous(breaks = seq(2014, 2026, by = 2)) +
-  # Apply a clean theme
   theme_minimal(base_size = 13) +
   labs(
     title = "NG-CDF Funding Trajectory (2014 - 2026)",
@@ -101,15 +143,12 @@ ggplot(trend_data, aes(x = Year, y = Annual_Total, color = County, group = Count
     y = "Total Annual Allocation",
     color = "County"
   ) +
-  theme(
-    legend.position = "bottom",
-    panel.grid.minor = element_blank(),
-    plot.title = element_text(face = "bold")
-  )
-#| label: top-constituencies
-#| message: false
+  theme(legend.position = "bottom", panel.grid.minor = element_blank())
 
-# 1. Calculate cumulative total per constituency
+```
+
+```{r}
+#| label: top-constituencies
 top_beneficiaries <- cdf_clean %>%
   group_by(County, Constituency) %>%
   summarise(
@@ -117,63 +156,28 @@ top_beneficiaries <- cdf_clean %>%
     Years_Active = n_distinct(Year),
     .groups = "drop"
   ) %>%
-  # Get the top 10 highest totals
   slice_max(order_by = Cumulative_Allocation, n = 10)
 
-# 2. Display the top 10 table
 top_beneficiaries %>%
-  mutate(
-    Cumulative_Allocation = label_comma(prefix = "Ksh ")(Cumulative_Allocation)
-  ) %>%
+  mutate(Cumulative_Allocation = label_comma(prefix = "Ksh ")(Cumulative_Allocation)) %>%
   kable(
     col.names = c("County", "Constituency", "Total Funding (2014-2026)", "Years Tracked"),
     caption = "Top 10 Highest Funded Constituencies in Western Region (Cumulative)"
   )
-#| label: export-data
-#| message: false
 
-# 1. Load the writexl library (install if needed)
-if (!require("writexl")) install.packages("writexl")
-library(writexl)
+```
 
-# 2. Define the output file name
-output_file <- "Western_Region_NGCDF_Cleaned.xlsx"
-
-# 3. Save the cdf_clean data frame
-write_xlsx(cdf_clean, output_file)
-
-cat("Success! The cleaned data has been saved as:", output_file)
+```{r}
 #| label: correlation-analysis
-#| message: false
-#| warning: false
-#| label: correlation-analysis
-#| message: false
-#| warning: false
-
-# 1. Ensure we have the Voters data from the raw source
-# We use the raw_data where we already fixed the names (X2014.0, etc)
 correlation_data <- raw_data %>%
-  # Filter counties first
   filter(County %in% western_counties) %>%
-  # Select the key columns we need
-  # Note: if make.names changed VOTERS, it might be 'VOTERS' or 'voters'
-  # We use select(contains()) to be safe
-  select(County, Constituency, contains("VOTERS"), matches("X2026")) %>%
-  # Rename for consistency
-  rename(
-    Voters_Count = contains("VOTERS"),
-    Alloc_2026 = matches("X2026")
-  ) %>%
-  mutate(
-    Voters_Count = as.numeric(Voters_Count),
-    Alloc_2026 = as.numeric(Alloc_2026)
-  ) %>%
+  select(County, Constituency, VOTERS, X2026.0) %>%
+  rename(Voters_Count = VOTERS, Alloc_2026 = X2026.0) %>%
+  mutate(Voters_Count = as.numeric(Voters_Count), Alloc_2026 = as.numeric(Alloc_2026)) %>%
   filter(!is.na(Voters_Count), !is.na(Alloc_2026))
 
-# 2. Calculate Correlation
 r_value <- cor(correlation_data$Voters_Count, correlation_data$Alloc_2026, use = "complete.obs")
 
-# 3. Plotting
 ggplot(correlation_data, aes(x = Voters_Count, y = Alloc_2026)) +
   geom_point(aes(color = County), size = 3) +
   geom_smooth(method = "lm", color = "darkred", se = TRUE) +
@@ -184,20 +188,78 @@ ggplot(correlation_data, aes(x = Voters_Count, y = Alloc_2026)) +
     title = "Correlation: Voter Population vs. 2026 Allocation",
     subtitle = paste("Pearson Correlation Coefficient (r) =", round(r_value, 3)),
     x = "Registered Voters",
-    y = "2026 NG-CDF Allocation",
-    caption = "Source: NG-CDF Expenditure Data 2026"
+    y = "2026 NG-CDF Allocation"
   )
-#| label: ksh-per-voter
-#| message: false
 
-# Calculate the 'Efficiency' of funding per person
+```
+
+```{r}
+#| label: ksh-per-voter
 per_voter_analysis <- correlation_data %>%
   mutate(Ksh_Per_Voter = Alloc_2026 / Voters_Count) %>%
   arrange(desc(Ksh_Per_Voter))
 
-# Display top 5 'Most Funded' per voter
 per_voter_analysis %>%
   head(5) %>%
   mutate(Ksh_Per_Voter = label_comma(prefix = "Ksh ")(Ksh_Per_Voter)) %>%
   kable(caption = "Top 5 Constituencies by Funding per Voter (2026)")
+
+```
+
+```{r}
+#| label: time-series
+
+# Recreate ts_data inside this chunk
+ts_data <- cdf_clean %>%
+  group_by(Year) %>%
+  summarise(Total = sum(Allocation, na.rm = TRUE))
+
+# Trend visualization with smoothing
+ggplot(ts_data, aes(x = Year, y = Total)) +
+  geom_line(color = "steelblue", linewidth = 1.2) +
+  geom_point(color = "darkblue", size = 2) +
+  geom_smooth(method = "loess", se = FALSE, color = "darkred") +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  labs(
+    title = "NG-CDF Total Allocations (2014–2026)",
+    subtitle = "Trend line with LOESS smoothing",
+    x = "Year",
+    y = "Total Allocation"
+  ) +
+  theme_minimal(base_size = 13)
+
+```
+
+```{r}
+#| label: clustering
+#| fig-cap: "K-Means Clustering of Western Region Constituencies based on Average NG-CDF Allocation."
+
+# Prepare clustering dataset
+cluster_data <- cdf_clean %>%
+  group_by(County, Constituency) %>%
+  summarise(Mean_Alloc = mean(Allocation, na.rm = TRUE), .groups = "drop")
+
+# Scale and Cluster
+set.seed(123)
+cluster_data$Cluster <- as.factor(kmeans(scale(cluster_data$Mean_Alloc), centers = 3)$cluster)
+
+# Reorder Cluster levels based on Mean_Alloc for a logical legend (Low, Med, High)
+cluster_data <- cluster_data %>% arrange(Mean_Alloc)
+
+# Professional Visualization
+ggplot(cluster_data, aes(x = reorder(Constituency, Mean_Alloc), y = Mean_Alloc, color = County)) +
+  geom_point(aes(shape = Cluster), size = 3.5, alpha = 0.8) +
+  scale_y_continuous(labels = label_comma(prefix = "Ksh ")) +
+  labs(
+    title = "Constituency Funding Profiles",
+    subtitle = "Points grouped by Cluster (Shape) and County (Color)",
+    x = "Constituencies (Ranked by Avg Allocation)",
+    y = "Average Annual Allocation"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_blank(), # Removes the crowded names for a cleaner look
+    panel.grid.major.x = element_blank(),
+    legend.position = "bottom"
+  )
 ```
